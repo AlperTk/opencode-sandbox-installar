@@ -53,12 +53,9 @@ After installation, run from any project directory:
 opencode-sandbox
 
 # Open in a specific directory
-opencode-sandbox /path/to/project
-```
+opencode-sandbox --path /path/to/project
 
-**Coder variant** also accepts extra arguments forwarded to OpenCode:
-
-```bash
+# Forward extra arguments to OpenCode
 opencode-sandbox --path /path/to/project [opencode args...]
 ```
 

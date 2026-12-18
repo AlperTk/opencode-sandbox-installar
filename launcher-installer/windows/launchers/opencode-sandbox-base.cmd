@@ -6,8 +6,30 @@ rem -- Config --
 set "CONFIG_DIR=%USERPROFILE%\.config\opencode-sandbox"
 set "IMAGE_NAME=alpertk0/opencode-sandbox-base"
 
-rem -- Project detection: optional argument, defaults to the current directory --
-set "ARG=%~1"
+rem -- Argument parsing: [--path project-dir] [opencode args...]
+rem    --path defaults to the current directory.
+rem    All remaining args are forwarded verbatim to opencode.
+set "PROJECT_PATH="
+set "OPENCODE_ARGS="
+:parse_args
+if "%~1"=="" goto :parse_done
+if /I "%~1"=="--path" (
+    set "PROJECT_PATH=%~2"
+    shift
+    shift
+    goto :parse_args
+)
+if defined OPENCODE_ARGS (
+    set "OPENCODE_ARGS=%OPENCODE_ARGS% %~1"
+) else (
+    set "OPENCODE_ARGS=%~1"
+)
+shift
+goto :parse_args
+:parse_done
+
+rem -- Project detection: --path defaults to current directory --
+set "ARG=%PROJECT_PATH%"
 if "%ARG%"=="" set "ARG=%CD%"
 pushd "%ARG%" 2>nul || goto :bad_dir
 set "PROJECT_DIR=%CD%"
@@ -46,7 +68,16 @@ rem -- Run --
 rem POSIX TTY detection ([ -t 0 ]) has no cmd equivalent; -it is always passed.
 rem --user 1000:1000 and tmpfs uid/gid are assumptions (no Windows uid/gid).
 if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY="
-docker run --rm -it ^
+
+set "TTY_FLAG=-it"
+if defined OPENCODE_ARGS (
+    set "OPENCODE_CMD=%OPENCODE_ARGS%"
+    set "TTY_FLAG="
+) else (
+    set "OPENCODE_CMD=/sandbox/%PROJECT_NAME%"
+)
+
+docker run --rm %TTY_FLAG% ^
   --name "%CONTAINER_NAME%" ^
   --init ^
   -w "/sandbox/%PROJECT_NAME%" ^
@@ -60,7 +91,7 @@ docker run --rm -it ^
   --cap-drop=ALL ^
   --security-opt=no-new-privileges ^
   "%IMAGE_NAME%" ^
-  "/sandbox/%PROJECT_NAME%"
+  %OPENCODE_CMD%
 set "RC=%ERRORLEVEL%"
 
 echo.
@@ -73,6 +104,6 @@ for /f "usebackq tokens=1,* delims==" %%A in ("%CONFIG_DIR%\.env") do if "%%A"==
 exit /b 0
 
 :bad_dir
-1>&2 echo Usage: %~nx0 [project-dir]
+1>&2 echo Usage: %~nx0 [--path project-dir] [opencode args...]
 1>&2 echo Error: project directory "%ARG%" does not exist or is not a directory.
 exit /b 1
