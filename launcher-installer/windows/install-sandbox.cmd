@@ -5,7 +5,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorAction
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" (
   echo.
-  echo Kurulum hata ile sonlandi. Hata kodu: %RESULT%
+  echo Installation failed with error code: %RESULT%
   pause
 )
 exit /b %RESULT%
@@ -26,9 +26,9 @@ function Ensure-Directory([string]$Path) {
     [IO.Directory]::CreateDirectory($Path) | Out-Null
 }
 function Seed-File([string]$Path, [string]$Content) {
-    if (Test-Path -LiteralPath $Path) { Write-Host "Mevcut, atlandi: $Path"; return }
+    if (Test-Path -LiteralPath $Path) { Write-Host "Already present, skipped: $Path"; return }
     [IO.File]::WriteAllText($Path, $Content, $Utf8)
-    Write-Host "Olusturuldu: $Path"
+    Write-Host "Created: $Path"
 }
 function Seed-GlobalConfig {
     Ensure-Directory (Join-Path $ConfigDir 'agents')
@@ -98,13 +98,13 @@ to activate this skill in your global sandbox configuration.
 '@
 }
 function Handle-ApiKey {
-    if ([Console]::IsInputRedirected) { Write-Host 'Etkilesimsiz calisma: API key girisi atlandi.'; return }
+    if ([Console]::IsInputRedirected) { Write-Host 'Non-interactive run: skipping API key prompt; existing value preserved.'; return }
     $secure = Read-Host 'OpenCode API key (bos birakirsaniz mevcut deger korunur)' -AsSecureString
     $ptr = [IntPtr]::Zero
     try {
         $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
         $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-        if (-not $key) { Write-Host 'Mevcut API key korundu.'; return }
+        if (-not $key) { Write-Host 'Existing API key preserved.'; return }
         if ($key.Contains("`r") -or $key.Contains("`n")) { throw 'API key satir sonu iceremez.' }
         Ensure-Directory $ConfigDir
         # Restrict access before writing the secret (Windows equivalent of mode 600).
@@ -119,8 +119,8 @@ function Handle-ApiKey {
         Set-Acl -LiteralPath $EnvFile -AclObject $acl
         [IO.File]::WriteAllText($EnvFile, "OPENCODE_API_KEY=$key`r`n", $Utf8)
         $env:OPENCODE_API_KEY = $key
-        Write-Host "API key guncellendi: $EnvFile"
-        Write-Host "Ust terminaldeki ortam degiskeni degismedi; oradaki eski anahtar bu dosyayi gecersiz kilabilir."
+        Write-Host "API key updated: $EnvFile"
+        Write-Host "The parent terminal environment is unchanged; an old exported key there may override this file."
     } finally {
         if ($ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
         $key = $null
@@ -140,10 +140,10 @@ function Install-Launcher([string]$Variant) {
     if (-not $present) {
         $newPath = if ($userPath) { $userPath.TrimEnd(';') + ';' + $BinDir } else { $BinDir }
         [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-        Write-Host 'Kullanici PATH guncellendi. Yeni terminal acin; gerekirse oturumu yeniden acin.'
+        Write-Host 'User PATH updated. Open a new terminal; re-login if necessary.'
     }
     $env:Path = $env:Path + ';' + $BinDir
-    Write-Host "Launcher kuruldu: $BinDir\opencode-sandbox.cmd"
+    Write-Host "Launcher installed: $BinDir\opencode-sandbox.cmd"
 }
 # Full image references; authenticate beforehand with docker login <registry-host>.
 function Pull-Image([string]$Variant) {
@@ -157,30 +157,30 @@ function Pull-Image([string]$Variant) {
         $image = $CODER_IMAGE_URL
         $target = 'opencode-sandbox:latest'
     }
-    if (-not $image) { throw 'Once script basindaki BASE_IMAGE_URL / CODER_IMAGE_URL alanlarini doldurun.' }
+    if (-not $image) { throw 'Set BASE_IMAGE_URL / CODER_IMAGE_URL at the top of this script first.' }
     if (-not $image -or $image.StartsWith('-') -or $image.Contains('://') -or -not $image.Contains('/') -or $image -match '\s') {
-        throw 'Gecersiz image: https:// olmadan registry/repository/image:tag girin.'
+        throw 'Invalid image reference; enter registry/repository/image:tag without https://.'
     }
     & docker.exe pull $image
-    if ($LASTEXITCODE -ne 0) { throw 'Pull basarisiz. Image yolu, tag, yetki ve docker login durumunu kontrol edin.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Pull failed. Check image path, tag, permissions and docker login.' }
     & docker.exe tag $image $target
-    if ($LASTEXITCODE -ne 0) { throw 'Yerel tag olusturulamadi; launcher degistirilmedi.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Local image tagging failed; launcher unchanged.' }
     Write-Host "Image hazir: $image -> $target"
 }
 
 if ([Console]::IsInputRedirected) {
-    Write-Host 'Etkilesimsiz calisma: menu ve launcher kurulumu atlandi.'
+    Write-Host 'Non-interactive run: menu and launcher installation skipped.'
     Handle-ApiKey
     exit 0
 }
 while ($true) {
-    Write-Host "`nSandbox Kur / Guncelle"
-    Write-Host '1: Sandbox Temel Versiyon   (OpenCode)'
-    Write-Host '2: Sandbox Kodlama Versiyon (OpenCode + Graphify + Serena + Memory)'
-    Write-Host '3: API Key Guncelle'
-    Write-Host '4: Global Ayar Klasorunu Ac'
-    Write-Host '0: Cikis'
-    $choice = Read-Host 'Secim'
+    Write-Host "`nInstall / Update Sandbox"
+    Write-Host '1: Base Variant    (OpenCode)'
+    Write-Host '2: Coder Variant   (OpenCode + Graphify + Serena + Memory)'
+    Write-Host '3: Update API Key'
+    Write-Host '4: Open Global Config Directory'
+    Write-Host '0: Exit'
+    $choice = Read-Host 'Choice'
     if ([string]::IsNullOrWhiteSpace($choice) -or $choice -eq '0') { break }
     try {
         switch ($choice) {
@@ -188,7 +188,7 @@ while ($true) {
             '2' { Pull-Image 'coder'; Seed-GlobalConfig; Install-Launcher 'coder' }
             '3' { Handle-ApiKey }
             '4' { Ensure-Directory $ConfigDir; Write-Host $ConfigDir; & explorer.exe $ConfigDir }
-            default { Write-Host "Gecersiz secim: $choice" }
+            default { Write-Host "Invalid choice: $choice" }
         }
     } catch { Write-Host "Hata: $($_.Exception.Message)" -ForegroundColor Red }
 }

@@ -13,8 +13,8 @@ ENV_FILE="${SANDBOX_CONFIG_DIR}/.env"
 DOCKER_OK=1
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   DOCKER_OK=0
-  echo "WARNING: Docker kurulumu tespit edilemedi." >&2
-  echo "         Sisteminizde Docker'ın kurulu ve açık olduğundan emin olunuz." >&2
+  echo "WARNING: Docker installation not detected." >&2
+  echo "         Make sure Docker is installed and running on your system." >&2
 fi
 
 seed_global_config() {
@@ -200,13 +200,13 @@ show_menu() {
   local _choice
   while true; do
     echo
-    echo "Sandbox Kur / Güncelle"
-    echo "1: Sandbox Temel Versiyon      (OpenCode)"
-    echo "2: Sandbox Kodlama Versiyon    (OpenCode + Graphify + Serena + Memory)"
-    echo "3: Api Key Güncelle"
-    echo "4: Global Ayar Klasörünü Aç"
-    echo "0: İptal Et"
-    printf 'Seçim: '
+    echo "Install / Update Sandbox"
+    echo "1: Base Variant    (OpenCode)"
+    echo "2: Coder Variant   (OpenCode + Graphify + Serena + Memory)"
+    echo "3: Update API Key"
+    echo "4: Open Global Config Directory"
+    echo "0: Cancel"
+    printf 'Choice: '
     read -r _choice || _choice=""
     case "${_choice}" in
       1)
@@ -224,10 +224,10 @@ show_menu() {
       3) handle_api_key ;;
       4) open_config_dir ;;
       0|'') break ;;
-      *) echo "Geçersiz seçim: ${_choice}" ;;
+      *) echo "Invalid choice: ${_choice}" ;;
     esac
   done
-  echo "İptal edildi."
+  echo "Cancelled."
 }
 
 if [[ -t 0 ]]; then
