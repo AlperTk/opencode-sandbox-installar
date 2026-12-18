@@ -1,0 +1,121 @@
+#!/bin/bash
+set -euo pipefail
+
+# ── CODER sandbox launcher ──
+
+# ── Config ──────────────────────────────────────────────────────────────
+CONFIG_DIR="$HOME/.config/opencode-sandbox"
+IMAGE_NAME="alpertk0/opencode-sandbox-coder"
+GRAPHIFY_AUTO_INIT="${GRAPHIFY_AUTO_INIT:-2}"
+
+# ── Argument parsing ────────────────────────────────────────────────────
+# Usage:
+#   opencode-sandbox-coder [--path project-dir] [opencode args...]
+# --path defaults to the current working directory.
+# All remaining args are forwarded verbatim to opencode.
+PROJECT_PATH=""
+OPENCODE_ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --path)
+            PROJECT_PATH="${2:-}"
+            shift 2
+            ;;
+        *)
+            OPENCODE_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# ── Project detection ───────────────────────────────────────────────────
+ARG="${PROJECT_PATH:-$(pwd)}"
+if [[ ! -d "$ARG" ]]; then
+    echo "Usage: $(basename "$0") [--path project-dir] [opencode args...]" >&2
+    echo "Error: project directory '$ARG' does not exist or is not a directory." >&2
+    exit 1
+fi
+PROJECT_DIR="$(cd -- "$ARG" && pwd)"
+PROJECT_NAME="$(basename "$PROJECT_DIR")"
+
+
+# Sanitize a directory name into a docker-safe container-name fragment:
+# invalid chars become '-', first char forced to a letter/digit, capped at 64.
+_sanitize_container_name() {
+    local name="${1:-}"
+    name="${name//[!a-zA-Z0-9_.-]/-}"
+    if [[ -z "$name" || ! "$name" =~ ^[a-zA-Z0-9] ]]; then
+        name="x$name"
+    fi
+    printf '%s' "${name:0:64}"
+}
+OPENCODE_LOCAL_DIR="${OPENCODE_SANDBOX_STATE_DIR:-$HOME/.local/share/opencode-sandbox/state}"
+
+# ── State dir ───────────────────────────────────────────────────────────
+mkdir -p -m 700 "$OPENCODE_LOCAL_DIR"
+_file_uid="$(stat -c %u "$OPENCODE_LOCAL_DIR" 2>/dev/null || stat -f %u "$OPENCODE_LOCAL_DIR")"
+if [[ "$_file_uid" != "$(id -u)" ]]; then
+    chown -R "$(id -u):$(id -g)" "$OPENCODE_LOCAL_DIR"
+fi
+
+# ── API key resolution ──────────────────────────────────────────────────
+# OPENCODE_API_KEY is the only outside input: use the environment value,
+# else the persisted .env in the sandbox config dir, else warn and continue.
+if [[ -z "${OPENCODE_API_KEY:-}" && -f "${CONFIG_DIR}/.env" ]]; then
+    _saved_api_key="$(sed -n 's/^OPENCODE_API_KEY=//p' "${CONFIG_DIR}/.env" | head -n 1)"
+    if [[ -n "${_saved_api_key}" ]]; then
+        OPENCODE_API_KEY="${_saved_api_key}"
+    fi
+fi
+if [[ -z "${OPENCODE_API_KEY:-}" ]]; then
+    echo "Warning: OPENCODE_API_KEY not set (env or ${CONFIG_DIR}/.env); continuing without it." >&2
+fi
+
+# ── Run ─────────────────────────────────────────────────────────────────
+TTY_FLAG=""
+[ -t 0 ] && TTY_FLAG="-it"
+
+# Conditional host config mounts (only mount what exists on host)
+MOUNTS=()
+[ -f "${CONFIG_DIR}/opencode.json" ]   && MOUNTS+=(-v "${CONFIG_DIR}/opencode.json:/host/opencode.json:ro")
+[ -f "${CONFIG_DIR}/opencode.jsonc" ]  && MOUNTS+=(-v "${CONFIG_DIR}/opencode.jsonc:/host/opencode.jsonc:ro")
+[ -f "${CONFIG_DIR}/AGENTS.md" ]       && MOUNTS+=(-v "${CONFIG_DIR}/AGENTS.md:/host/AGENTS.md:ro")
+[ -d "${CONFIG_DIR}/agents" ]          && MOUNTS+=(-v "${CONFIG_DIR}/agents:/host/agents:ro")
+[ -d "${CONFIG_DIR}/skills" ]         && MOUNTS+=(-v "${CONFIG_DIR}/skills:/host/skills:ro")
+[ -d "${CONFIG_DIR}/command" ]        && MOUNTS+=(-v "${CONFIG_DIR}/command:/host/command:ro")
+[ -d "$HOME/.m2" ]                    && MOUNTS+=(-v "$HOME/.m2:/tmp/opencode-home/.m2:rw")
+
+_rc=0
+# Docker only allows [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63} in container names
+_SAN_PROJ_NAME="$(_sanitize_container_name "$PROJECT_NAME")"
+_CONTAINER_NAME="opencode-sandbox-coder-${_SAN_PROJ_NAME}-$$"
+_CONTAINER_NAME="${_CONTAINER_NAME:0:64}"
+
+if [[ ${#OPENCODE_ARGS[@]} -gt 0 ]]; then
+    OPENCODE_CMD=("${OPENCODE_ARGS[@]}")
+    TTY_FLAG=""
+else
+    OPENCODE_CMD=("/sandbox/${PROJECT_NAME}")
+fi
+
+docker run --rm $TTY_FLAG \
+  --name "$_CONTAINER_NAME" \
+  --init \
+  -w "/sandbox/${PROJECT_NAME}" \
+  -v "${PROJECT_DIR}:/sandbox/${PROJECT_NAME}" \
+  --tmpfs /tmp/opencode-home:exec,uid=$(id -u),gid=$(id -g),mode=700 \
+  ${MOUNTS[@]:+${MOUNTS[@]}} \
+  -v "$OPENCODE_LOCAL_DIR:/tmp/opencode-home/.local:rw" \
+  --add-host=host.docker.internal:host-gateway \
+  --user "$(id -u):$(id -g)" \
+  -e OPENCODE_API_KEY="${OPENCODE_API_KEY:-}" \
+  -e GRAPHIFY_AUTO_INIT="${GRAPHIFY_AUTO_INIT}" \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  "$IMAGE_NAME" \
+  "${OPENCODE_CMD[@]}" || _rc=$?
+
+echo ""
+echo "── sandbox session ended ────────────────────────"
+echo "  Image:   ${IMAGE_NAME}"
+exit "${_rc}"

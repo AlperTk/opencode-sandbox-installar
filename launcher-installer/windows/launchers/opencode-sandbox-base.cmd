@@ -1,0 +1,78 @@
+@echo off
+rem BASE sandbox launcher (Windows counterpart of launchers/opencode-sandbox-base)
+setlocal EnableExtensions
+
+rem -- Config --
+set "CONFIG_DIR=%USERPROFILE%\.config\opencode-sandbox"
+set "IMAGE_NAME=alpertk0/opencode-sandbox-base"
+
+rem -- Project detection: optional argument, defaults to the current directory --
+set "ARG=%~1"
+if "%ARG%"=="" set "ARG=%CD%"
+pushd "%ARG%" 2>nul || goto :bad_dir
+set "PROJECT_DIR=%CD%"
+popd
+for %%I in ("%PROJECT_DIR%") do set "PROJECT_NAME=%%~nxI"
+
+rem -- Project hash (first 12 hex chars of SHA-256 of the directory path) --
+set "OC_PROJECT_DIR=%PROJECT_DIR%"
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($env:OC_PROJECT_DIR))).Replace('-','').ToLower().Substring(0,12)"`) do set "PROJECT_HASH=%%H"
+
+rem -- Docker-safe container name: invalid chars to '-', leading letter/digit forced, capped at 64 --
+set "OC_PROJECT_NAME=%PROJECT_NAME%"
+set "OC_PREFIX=opencode-sandbox-base"
+set "OC_SUFFIX=%RANDOM%"
+for /f "usebackq delims=" %%N in (`powershell -NoProfile -Command "$n=$env:OC_PROJECT_NAME -replace '[^a-zA-Z0-9_.-]','-'; if($n -notmatch '^[a-zA-Z0-9]'){$n='x'+$n}; $c=$env:OC_PREFIX+'-'+$n+'-'+$env:OC_SUFFIX; if($c.Length -gt 64){$c=$c.Substring(0,64)}; Write-Output $c"`) do set "CONTAINER_NAME=%%N"
+
+set "OPENCODE_LOCAL_DIR=%USERPROFILE%\.local\share\opencode\projects\%PROJECT_NAME%-%PROJECT_HASH%"
+
+rem -- State dir (SKIP, POSIX-only: chmod/chown ownership fix-up) --
+if not exist "%OPENCODE_LOCAL_DIR%\" mkdir "%OPENCODE_LOCAL_DIR%"
+
+rem -- API key resolution: env, else saved .env in config dir, else warn and continue --
+if not defined OPENCODE_API_KEY if exist "%CONFIG_DIR%\.env" call :read_saved_key
+if not defined OPENCODE_API_KEY 1>&2 echo Warning: OPENCODE_API_KEY not set [env or %CONFIG_DIR%\.env]; continuing without it.
+
+rem -- Conditional host config mounts (only mount what exists on host) --
+set "MOUNTS="
+if exist "%CONFIG_DIR%\opencode.json" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\opencode.json:/host/opencode.json:ro""
+if exist "%CONFIG_DIR%\opencode.jsonc" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\opencode.jsonc:/host/opencode.jsonc:ro""
+if exist "%CONFIG_DIR%\AGENTS.md" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\AGENTS.md:/host/AGENTS.md:ro""
+if exist "%CONFIG_DIR%\agents\" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\agents:/host/agents:ro""
+if exist "%CONFIG_DIR%\skills\" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\skills:/host/skills:ro""
+if exist "%CONFIG_DIR%\command\" set "MOUNTS=%MOUNTS% -v "%CONFIG_DIR%\command:/host/command:ro""
+
+rem -- Run --
+rem POSIX TTY detection ([ -t 0 ]) has no cmd equivalent; -it is always passed.
+rem --user 1000:1000 and tmpfs uid/gid are assumptions (no Windows uid/gid).
+if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY="
+docker run --rm -it ^
+  --name "%CONTAINER_NAME%" ^
+  --init ^
+  -w "/sandbox/%PROJECT_NAME%" ^
+  -v "%PROJECT_DIR%:/sandbox/%PROJECT_NAME%" ^
+  --tmpfs "/tmp/opencode-home:exec,uid=1000,gid=1000,mode=700" ^
+  %MOUNTS% ^
+  -v "%OPENCODE_LOCAL_DIR%:/tmp/opencode-home/.local:rw" ^
+  --add-host=host.docker.internal:host-gateway ^
+  --user 1000:1000 ^
+  -e "OPENCODE_API_KEY=%OPENCODE_API_KEY%" ^
+  --cap-drop=ALL ^
+  --security-opt=no-new-privileges ^
+  "%IMAGE_NAME%" ^
+  "/sandbox/%PROJECT_NAME%"
+set "RC=%ERRORLEVEL%"
+
+echo.
+echo -- sandbox session ended --
+echo   Image:   %IMAGE_NAME%
+exit /b %RC%
+
+:read_saved_key
+for /f "usebackq tokens=1,* delims==" %%A in ("%CONFIG_DIR%\.env") do if "%%A"=="OPENCODE_API_KEY" if not "%%B"=="" if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY=%%B"
+exit /b 0
+
+:bad_dir
+1>&2 echo Usage: %~nx0 [project-dir]
+1>&2 echo Error: project directory "%ARG%" does not exist or is not a directory.
+exit /b 1
