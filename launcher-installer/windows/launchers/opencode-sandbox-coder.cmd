@@ -43,8 +43,12 @@ set "OC_PREFIX=opencode-sandbox-coder"
 set "OC_SUFFIX=%RANDOM%"
 for /f "usebackq delims=" %%N in (`powershell -NoProfile -Command "$n=$env:OC_PROJECT_NAME -replace '[^a-zA-Z0-9_.-]','-'; if($n -notmatch '^[a-zA-Z0-9]'){$n='x'+$n}; $c=$env:OC_PREFIX+'-'+$n+'-'+$env:OC_SUFFIX; if($c.Length -gt 64){$c=$c.Substring(0,64)}; Write-Output $c"`) do set "CONTAINER_NAME=%%N"
 
-set "OPENCODE_LOCAL_DIR=%USERPROFILE%\.local\share\opencode-sandbox\state"
-if defined OPENCODE_SANDBOX_STATE_DIR set "OPENCODE_LOCAL_DIR=%OPENCODE_SANDBOX_STATE_DIR%"
+rem -- Project hash (first 12 hex chars of SHA-256 of the directory path) --
+set "OC_PROJECT_DIR=%PROJECT_DIR%"
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($env:OC_PROJECT_DIR))).Replace('-','').ToLower().Substring(0,12)"`) do set "PROJECT_HASH=%%H"
+
+set "OPENCODE_LOCAL_DIR=%USERPROFILE%\.local\share\opencode-sandbox\state\%PROJECT_NAME%-%PROJECT_HASH%"
+if defined OPENCODE_SANDBOX_STATE_DIR set "OPENCODE_LOCAL_DIR=%OPENCODE_SANDBOX_STATE_DIR%\%PROJECT_NAME%-%PROJECT_HASH%"
 
 rem -- State dir (SKIP, POSIX-only: mkdir -m 700 and chown ownership fix-up) --
 if not exist "%OPENCODE_LOCAL_DIR%\" mkdir "%OPENCODE_LOCAL_DIR%"

@@ -41,6 +41,8 @@ PROJECT_NAME="$(basename "$PROJECT_DIR")"
 
 # Sanitize a directory name into a docker-safe container-name fragment:
 # invalid chars become '-', first char forced to a letter/digit, capped at 64.
+_hash_sha256() { sha256sum 2>/dev/null || shasum -a 256; }
+
 _sanitize_container_name() {
     local name="${1:-}"
     name="${name//[!a-zA-Z0-9_.-]/-}"
@@ -49,7 +51,8 @@ _sanitize_container_name() {
     fi
     printf '%s' "${name:0:64}"
 }
-OPENCODE_LOCAL_DIR="${OPENCODE_SANDBOX_STATE_DIR:-$HOME/.local/share/opencode-sandbox/state}"
+PROJECT_HASH="$(printf '%s' "$PROJECT_DIR" | _hash_sha256 | cut -c1-12)"
+OPENCODE_LOCAL_DIR="${OPENCODE_SANDBOX_STATE_DIR:-$HOME/.local/share/opencode-sandbox/state}/${PROJECT_NAME}-${PROJECT_HASH}"
 
 # ── State dir ───────────────────────────────────────────────────────────
 mkdir -p -m 700 "$OPENCODE_LOCAL_DIR"
