@@ -88,6 +88,8 @@ You can also pass it as an environment variable:
 OPENCODE_API_KEY=your-key opencode-sandbox
 ```
 
+Any other `KEY=VALUE` lines in the `.env` file are also passed into the container as environment variables. If the same key is set in your host environment, the host environment value takes precedence. Note that the installer's **"Update API Key"** option still overwrites the whole `.env` file.
+
 ## Security
 
 Containers run with the following restrictions:

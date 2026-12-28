@@ -72,6 +72,23 @@ if [[ -z "${OPENCODE_API_KEY:-}" ]]; then
     echo "Warning: OPENCODE_API_KEY not set (env or ${CONFIG_DIR}/.env); continuing without it." >&2
 fi
 
+# ── Extra env vars from .env ────────────────────────────────────────────
+# Forward every other KEY=VALUE pair from the config .env into the container.
+# Precedence mirrors the API key: host environment value wins over the file.
+EXTRA_ENV=()
+if [[ -f "${CONFIG_DIR}/.env" ]]; then
+    while IFS= read -r _line || [[ -n "${_line}" ]]; do
+        _line="${_line%$'\r'}"                              # strip trailing CR (CRLF files)
+        [[ -z "${_line}" || "${_line}" == '#'* ]] && continue
+        [[ "${_line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+        _key="${_line%%=*}"
+        [[ "${_key}" == "OPENCODE_API_KEY" ]] && continue   # already passed explicitly
+        _val="${_line#*=}"
+        if [[ -n "${!_key:-}" ]]; then _val="${!_key}"; fi  # host environment wins
+        EXTRA_ENV+=(-e "${_key}=${_val}")
+    done < "${CONFIG_DIR}/.env"
+fi
+
 # ── Run ─────────────────────────────────────────────────────────────────
 TTY_FLAG=""
 [ -t 0 ] && TTY_FLAG="-it"
@@ -109,6 +126,7 @@ docker run --rm $TTY_FLAG \
   --add-host=host.docker.internal:host-gateway \
   --user "$(id -u):$(id -g)" \
   -e OPENCODE_API_KEY="${OPENCODE_API_KEY:-}" \
+  ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
   --cap-drop=ALL \
   --security-opt=no-new-privileges \
   "$IMAGE_NAME" \
